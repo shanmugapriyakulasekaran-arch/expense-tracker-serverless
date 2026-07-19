@@ -1,0 +1,98 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Serverless Expense Tracker — Java 17 Lambda + API Gateway + DynamoDB + S3 CSV import.
+  Personal project demonstrating hands-on AWS serverless architecture.
+
+Globals:
+  Function:
+    Timeout: 15
+    MemorySize: 512
+    Runtime: java17
+    Environment:
+      Variables:
+        EXPENSES_TABLE: Expenses
+        # DYNAMODB_ENDPOINT_OVERRIDE: http://dynamodb-local:8000
+
+Resources:
+
+  # ---------- DynamoDB ----------
+  ExpensesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: Expenses
+      BillingMode: PAY_PER_REQUEST   # no capacity planning needed; ideal for low-traffic demo project
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: expenseId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: expenseId
+          KeyType: RANGE
+
+  # ---------- API Lambda + API Gateway ----------
+  ExpenseApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ./
+      Handler: com.shanmugapriya.expensetracker.handler.ExpenseApiHandler::handleRequest
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ExpensesTable
+      Events:
+        CreateExpense:
+          Type: Api
+          Properties:
+            Path: /expenses
+            Method: POST
+        ListExpenses:
+          Type: Api
+          Properties:
+            Path: /expenses
+            Method: GET
+        DeleteExpense:
+          Type: Api
+          Properties:
+            Path: /expenses/{expenseId}
+            Method: DELETE
+
+  # ---------- CSV Import bucket + Lambda trigger ----------
+  ImportBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "expense-tracker-imports-${AWS::AccountId}"
+
+  CsvImportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ./
+      Handler: com.shanmugapriya.expensetracker.handler.CsvImportHandler::handleRequest
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ExpensesTable
+        - S3ReadPolicy:
+            BucketName: !Sub "expense-tracker-imports-${AWS::AccountId}"
+      Events:
+        CsvUploaded:
+          Type: S3
+          Properties:
+            Bucket: !Ref ImportBucket
+            Events: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: suffix
+                    Value: .csv
+
+Outputs:
+  ApiUrl:
+    Description: "Base URL for the Expense Tracker API"
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/"
+  ImportBucketName:
+    Description: "Upload a CSV file here to trigger a bulk import"
+    Value: !Ref ImportBucket
+  ExpensesTableName:
+    Value: !Ref ExpensesTable
